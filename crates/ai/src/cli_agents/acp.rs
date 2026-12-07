@@ -1751,7 +1751,7 @@ mod antigravity_route_tests {
 
         let conversation = crate::cli_agents::acp_for(&spec).expect("Antigravity requires ACP");
         assert_eq!(conversation.program, "agy");
-        assert_eq!(conversation.args, ["acp"]);
+        assert_eq!(conversation.args, vec!["acp".to_string()]);
         assert_eq!(conversation.resume.as_deref(), Some("saved-antigravity-session"));
         assert!(conversation.access_error.is_none(), "Deep Build is the only supported access mode");
         assert!(conversation.mcp.command.contains("craft-anything"));
@@ -1760,9 +1760,9 @@ mod antigravity_route_tests {
         assert!(conversation.mcp.args.iter().any(|arg| arg == "--all-tools"));
         assert_eq!(
             conversation.session_config,
-            [
-                ("model".into(), "model-advertised-by-server".into()),
-                ("thinking_level".into(), "extra".into()),
+            vec![
+                ("model".to_string(), "model-advertised-by-server".to_string()),
+                ("thinking_level".to_string(), "extra".to_string()),
             ]
         );
         assert!(!conversation.args.iter().any(|arg| arg.contains("dangerously") || arg == "--ide-mcp-port"));
