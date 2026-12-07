@@ -605,6 +605,7 @@ fn native_obfuscated_strings_analyze(ctx: &mut Ctx<'_>, params: Value) -> Result
     let out = Process::new(&exe)
         .args(&args)
         .env("FLOSS_LOAD_VIV_WORKSPACE", "0")
+        .env("FLOSS_SAVE_WORKSPACE", "0")
         .timeout(Duration::from_secs(300))
         .idle_timeout(Duration::from_secs(120))
         .stdout_cap(16 << 20)
