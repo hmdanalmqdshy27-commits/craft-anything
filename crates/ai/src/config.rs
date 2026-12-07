@@ -220,6 +220,7 @@ pub enum CliReasoningEffort {
     Low,
     Medium,
     High,
+    #[serde(alias = "extra")]
     Xhigh,
     Max,
 }
