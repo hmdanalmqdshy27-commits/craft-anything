@@ -19,7 +19,8 @@ Gemini API, Google Cloud pay-as-you-go, and the legacy `agy -p` runner.
    irm https://antigravity.google/cli/install.ps1 | iex
    ```
 
-2. Confirm that the installed version supports ACP:
+2. Use Antigravity CLI **v1.5.0 or later** (ACP support was added in v1.5.0), and confirm the
+   installed build exposes the command:
    ```sh
    agy acp --help
    ```
@@ -52,10 +53,13 @@ Google lists the **For Individuals** plan at **$0/month**. It includes a baselin
 that refreshes weekly; that quota is limited, shared according to Google's quota/model rules,
 and is not unlimited. Availability and limits can change with the account, model, and region.
 
-Use a personal Google Account and the Individual plan. Google Workspace subscriptions and
-Google Cloud / Gemini Enterprise or pay-as-you-go billing are different account and billing
-paths; Craft does not configure them and this guide does not treat them as the free Individual
-plan.
+Use a personal Google Account and select its Individual/free account authentication in
+Antigravity. Confirm the CLI shows the signed-in personal account, not the Gemini API key
+provider or a Google Cloud project. Google Workspace subscriptions and Google Cloud / Gemini
+Enterprise or pay-as-you-go billing are different account and billing paths; Craft does not
+configure them and this guide does not treat them as the free Individual plan. Craft cannot
+inspect the CLI's saved account identity or prove which Google plan is signed in, so the
+account/plan still needs to be checked in Antigravity.
 
 To inspect quota, use `agy usage` on Antigravity CLI v1.5.22 or later. In earlier versions,
 open `agy` and run `/usage` (or `/quota`). The shell `agy usage` command is not available
@@ -101,7 +105,10 @@ Antigravity's own permission settings still apply. Keep its agent mode at `defau
 documents that actions already allowed or denied by the user's rules do not generate a new
 permission prompt. Craft can only apply its approval policy to operations Antigravity actually
 sends through ACP `session/request_permission`. Do not use `--dangerously-skip-permissions`,
-`always-proceed`, or an auto-approve rule with this integration.
+`always-proceed`, or an auto-approve rule with this integration. The API-key/ADC/custom-endpoint
+environment selectors are removed from the child process, but Craft does not inspect or rewrite
+Antigravity's local settings or saved account; the user must keep its account authentication
+set to the personal Google Account path.
 
 Craft does not pass `--sandbox` and does not claim that flag is a complete operating-system
 Clean room. It also does not create an `--ide-mcp-port` bridge. If a live run shows that
