@@ -165,7 +165,7 @@ exists but hasn't been verified on a real install yet. **GitHub Copilot** can us
 Copilot CLI through ACP: sign in separately with `copilot login`. **Grok Build** can use your
 installed `grok` program through ACP (`grok agent stdio`): sign in separately with `grok login`.
 See [docs/grok.md](docs/grok.md). **Kimi Code CLI** can use your installed `kimi` program through
-ACP (`kimi acp`): sign in separately with `kimi login`; it hasn't been run live yet. Other agents that speak ACP (Gemini CLI,
+ACP (`kimi acp`): sign in separately with `kimi login`; it hasn't been run live yet. **Antigravity CLI** uses its ACP v1 server (`agy acp`) for Deep Build; model and thinking choices come from the active ACP session. Its Craft MCP and approval path still need a live local check. See [docs/antigravity.md](docs/antigravity.md). Other agents that speak ACP (Gemini CLI,
 Qwen Code, opencode, goose, Hermes, Maki, Devin) can be switched to it per backend; of those, Maki
 and Devin have been run live (Devin authenticates with the backend's stored key — its own CLI
 sign-in doesn't count over ACP). Anthropic, OpenAI, OpenRouter, xAI (Grok, when `XAI_API_KEY` is

@@ -1619,6 +1619,10 @@ Owner: open · Status: in progress
       and approves before moving to it. Devin documents `--prompt-file <FILE>` but not whether
       `-p` reads it; Antigravity's `-p` reportedly ignores stdin. Neither source is public, so
       both need a check on a real install
+- [ ] Antigravity: use its documented ACP v1 entry point (`agy acp`) with Craft's existing
+      session, MCP and approval path; do not use the legacy `agy -p` runner or permission-bypass
+      flags, and do not claim Clean room isolation (Fork Issue #2)
+      — claimed: hmdanalmqdshy27-commits, branch feature/r2.2-antigravity-acp
 - [x] Maki: `maki -p` with no prompt argument reads the whole message from stdin (its
       `src/print.rs`), so it goes there now (#402). Not run with a real Maki here
 - [ ] A note sent during a build reaches the builder at its next step on other coding agents with

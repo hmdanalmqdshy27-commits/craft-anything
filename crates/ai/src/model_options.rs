@@ -133,7 +133,7 @@ impl ModelTuning {
                 ModelOption { value: CliContext::Long, label: "Extended".into(), description: None },
             ];
         }
-        Self { model, context, reasoning: choices(options, &["reasoning_effort"]) }
+        Self { model, context, reasoning: choices(options, &["reasoning_effort", "thinking_level"]) }
     }
 }
 
@@ -141,6 +141,33 @@ impl ModelTuning {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn antigravity_thinking_level_metadata_includes_extra_as_shared_xhigh() {
+        let options = vec![json!({
+            "id": "thinking_level",
+            "category": "thought_level",
+            "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+                {"value": "extra", "name": "Extra"},
+                {"value": "max", "name": "Max"}
+            ]
+        })];
+        let tuning = ModelTuning::from_metadata("account-default".into(), &options);
+        assert_eq!(
+            tuning.reasoning.iter().map(|choice| choice.value).collect::<Vec<_>>(),
+            [
+                CliReasoningEffort::Low,
+                CliReasoningEffort::Medium,
+                CliReasoningEffort::High,
+                CliReasoningEffort::Xhigh,
+                CliReasoningEffort::Max
+            ]
+        );
+        assert_eq!(tuning.reasoning[3].label, "Extra");
+    }
 
     #[test]
     fn cancelled_context_discovery_stops_before_starting_a_cli() {
