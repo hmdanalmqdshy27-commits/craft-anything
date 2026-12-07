@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 /// Agents known to speak ACP, and the arguments that start them in that mode.
 pub const ACP_AGENTS: &[(&str, &[&str])] = &[
+    ("antigravity", &["acp"]),
     ("gemini-cli", &["--experimental-acp"]),
     ("qwen-code", &["--experimental-acp"]),
     ("opencode", &["acp"]),
@@ -1711,5 +1712,59 @@ printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt
         let out = sent(&c.cancel());
         assert!(out.iter().any(|m| m["id"] == 5 && m["result"]["outcome"]["outcome"] == "cancelled"));
         assert!(out.iter().any(|m| m["method"] == "session/cancel" && m["params"]["sessionId"] == "s"));
+    }
+}
+
+
+#[cfg(test)]
+mod antigravity_route_tests {
+    use super::*;
+    use crate::config::BackendOptions;
+    use crate::model::Effort;
+    use crate::{BackendConfig, BackendKind};
+    use std::path::PathBuf;
+
+    /// The real adapter selection must enter the shared ACP transport with the project MCP
+    /// command and the saved session. Generic AcpCore tests cover the wire payload and responses.
+    #[test]
+    fn antigravity_build_routes_through_acp_with_craft_mcp_and_saved_session() {
+        let config = BackendConfig {
+            name: "Antigravity".into(),
+            kind: BackendKind::AgentCli,
+            model: "antigravity".into(),
+            base_url: None,
+            ssh_host: None,
+            enabled: true,
+        };
+        let options = BackendOptions {
+            cli_model: Some("model-advertised-by-server".into()),
+            cli_thinking: Some(Effort::Xhigh),
+            ..Default::default()
+        };
+        let mut spec = crate::cli_agents::CliSpec::new(config, options, false, Some(PathBuf::from("/workspace")));
+        spec.builder = Some(crate::cli_agents::Builder {
+            investigation: Some(PathBuf::from("/workspace/.craft/investigation")),
+            inbox: PathBuf::from("/workspace/.craft/inbox"),
+        });
+        spec.deep = true;
+        spec.resume = Some("saved-antigravity-session".into());
+
+        let conversation = crate::cli_agents::acp_for(&spec).expect("Antigravity requires ACP");
+        assert_eq!(conversation.program, "agy");
+        assert_eq!(conversation.args, ["acp"]);
+        assert_eq!(conversation.resume.as_deref(), Some("saved-antigravity-session"));
+        assert!(conversation.access_error.is_none(), "Deep Build is the only supported access mode");
+        assert!(conversation.mcp.command.contains("craft-anything"));
+        assert!(conversation.mcp.args.iter().any(|arg| arg == "mcp"));
+        assert!(conversation.mcp.args.iter().any(|arg| arg == "--deep"));
+        assert!(conversation.mcp.args.iter().any(|arg| arg == "--all-tools"));
+        assert_eq!(
+            conversation.session_config,
+            [
+                ("model".into(), "model-advertised-by-server".into()),
+                ("thinking_level".into(), "extra".into()),
+            ]
+        );
+        assert!(!conversation.args.iter().any(|arg| arg.contains("dangerously") || arg == "--ide-mcp-port"));
     }
 }
