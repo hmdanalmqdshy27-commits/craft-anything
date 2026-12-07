@@ -635,7 +635,7 @@ been run live.
       isn't, say so and name the tools it has, and ask again
       — claimed: youkaicountry, branch bugfix/r5.4-text-tool-calls
 - [x] Give the Rust + egui stack a first-pass recipe for the requested working UI and
-      `--screenshot <path>`, using egui 0.36's rendered-image callback and a checked PNG write;
+      `--screenshot <path>`, using egui 0.36's Screenshot event and a checked PNG write;
       this closes the prompt/template gap, not the live small-model validation
       — implemented in the user's fork: #1, branch `feature/r5.4-rust-egui-screenshot-recipe`
 - [ ] Run a small local model live with this recipe; record whether it writes the requested UI and
