@@ -7,7 +7,7 @@
 //! https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
 
 use super::{AssetProvider, AssetRequest, Generated, Shape};
-use crate::assets::fal;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use craft_anything_evidence::{ErrorCode, ToolError};
 use png::{BitDepth, ColorType, Compression, Encoder};
 use serde_json::json;
@@ -41,7 +41,7 @@ impl AssetProvider for Procedural {
                 .with_remediation("Use the primitive option of the 3D asset tool for basic offline geometry, or choose Tripo for image-to-3D."));
         };
         let bytes = texture_png(prompt, *shape)?;
-        let url = fal::data_uri(&bytes, "image/png");
+        let url = format!("data:image/png;base64,{}", STANDARD.encode(&bytes));
         Ok(Generated { url, bytes, cost_usd: 0.0 })
     }
 }
