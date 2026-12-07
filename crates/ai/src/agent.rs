@@ -601,7 +601,7 @@ impl AgentLoop {
                 json!({
                     "backend": slot_name, "model": model_id, "input_tokens": result.usage.input_tokens,
                     "output_tokens": result.usage.output_tokens, "cache_read_tokens": result.usage.cache_read_tokens,
-                    "cache_write_tokens": result.usage.cache_write_tokens, "cost_usd": cost, "stop_reason": result.stop.as_str(),
+                    "cache_write_tokens": result.usage.cache_write_tokens, "cost_usd": cost, "cost_basis": price::cost_basis(local, cost).as_str(), "cost_confidence": price::cost_basis(local, cost).confidence().as_str(), "cost_scope": "provider_charge_only", "stop_reason": result.stop.as_str(),
                     "effort": self.effort().as_str(),
                 }),
             );
@@ -790,7 +790,7 @@ impl AgentLoop {
                     json!({
                         "backend": backend, "model": r.model, "input_tokens": r.usage.input_tokens,
                         "output_tokens": r.usage.output_tokens, "cache_read_tokens": r.usage.cache_read_tokens,
-                        "cache_write_tokens": r.usage.cache_write_tokens, "cost_usd": cost, "stop_reason": r.stop.as_str(),
+                        "cache_write_tokens": r.usage.cache_write_tokens, "cost_usd": cost, "cost_basis": price::cost_basis(local, cost).as_str(), "cost_confidence": price::cost_basis(local, cost).confidence().as_str(), "cost_scope": "provider_charge_only", "stop_reason": r.stop.as_str(),
                         "effort": Effort::Low.as_str(), "purpose": "context_summary",
                     }),
                 );

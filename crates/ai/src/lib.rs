@@ -9,6 +9,7 @@
 pub mod agent;
 pub mod anthropic;
 pub mod billing;
+pub mod capability;
 pub mod cli_agents;
 pub mod config;
 pub mod context;
@@ -40,6 +41,7 @@ pub use detect::first_chat_model;
 pub use failure::{FailureKind, TurnFailure};
 pub use keys::KeyStore;
 pub use model::Effort;
+pub use price::{BudgetError, CostBasis, CostConfidence, Meter, UsageLedger};
 
 use crate::agent::{ApiConversation, EngineHost, LoopConfig, ModelSlot};
 use crate::model::{ChatModel, Delta, Msg, Stop, TurnRequest, TurnResult};
