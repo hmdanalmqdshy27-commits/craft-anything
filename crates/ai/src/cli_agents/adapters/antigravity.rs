@@ -88,6 +88,13 @@ impl AgentAdapter for Antigravity {
         cli_can_start(craft_anything_platform::self_cli_path().as_deref(), stop)
     }
 
+    fn process(&self, program: &str) -> craft_anything_platform::process::Process {
+        // Antigravity can use a Gemini API key, Google Cloud ADC, or a custom Gemini endpoint.
+        // Remove their documented environment switches only from this child process. We do not
+        // inspect their values or any credential files; the CLI must use its account login.
+        without_non_individual_auth_env(craft_anything_platform::process::Process::new(program))
+    }
+
     fn acp_options(&self, _options: &BackendOptions, _access: Access) -> Vec<String> {
         // Never pass flags that change the CLI's approval policy or introduce another transport.
         Vec::new()
@@ -131,6 +138,24 @@ impl AgentAdapter for Antigravity {
             "Sign in to Antigravity with a personal Google Account by running `agy` interactively, or run `agy acp --login` in a terminal. Credentials remain inside Antigravity CLI; Craft does not read them or require an API key.".into(),
         )
     }
+}
+
+/// Remove environment switches that select Gemini API-key, ADC or custom-endpoint billing.
+fn without_non_individual_auth_env(mut process: craft_anything_platform::process::Process) -> craft_anything_platform::process::Process {
+    for name in [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL",
+        "AGY_ADC_AUTH",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_CLOUD_QUOTA_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_GENAI_USE_ENTERPRISE",
+    ] {
+        process = process.env_remove(name);
+    }
+    process
 }
 
 /// Use only models and thinking values advertised by the active Antigravity ACP session.
@@ -252,6 +277,30 @@ mod tests {
                 ("thinking_level".into(), "extra".into())
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_child_does_not_inherit_api_key_adc_or_custom_endpoint_switches() {
+        use craft_anything_platform::process::Process;
+        let mut process = Process::new("sh");
+        let names = [
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_GEMINI_BASE_URL",
+            "AGY_ADC_AUTH",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_CLOUD_QUOTA_PROJECT",
+            "GOOGLE_CLOUD_LOCATION",
+            "GOOGLE_GENAI_USE_VERTEXAI",
+            "GOOGLE_GENAI_USE_ENTERPRISE",
+        ];
+        for name in names {
+            process = process.env(name, "must-not-reach-antigravity");
+        }
+        let script = names.iter().map(|name| format!("! printenv {name} >/dev/null")).collect::<Vec<_>>().join(" && ");
+        let output = without_non_individual_auth_env(process).args(["-c", &script]).run().unwrap();
+        assert!(output.success, "Antigravity child inherited a non-Individual auth switch");
     }
 
     #[test]
