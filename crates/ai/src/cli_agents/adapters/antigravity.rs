@@ -299,7 +299,7 @@ mod tests {
             process = process.env(name, "must-not-reach-antigravity");
         }
         let script = names.iter().map(|name| format!("! printenv {name} >/dev/null")).collect::<Vec<_>>().join(" && ");
-        let output = without_non_individual_auth_env(process).args(["-c", &script]).run().unwrap();
+        let output = without_non_individual_auth_env(process).args(["-c", script.as_str()]).run().unwrap();
         assert!(output.success, "Antigravity child inherited a non-Individual auth switch");
     }
 
