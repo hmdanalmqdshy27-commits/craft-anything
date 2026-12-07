@@ -179,11 +179,12 @@ mod tests {
     #[test]
     fn antigravity_is_acp_only_and_rejects_permission_or_transport_flags() {
         let options = BackendOptions::default();
+        let mcp = mcp();
         let context = ArgsCx {
             options: &options,
             prompt: "build",
             preamble: "",
-            mcp: &mcp(),
+            mcp: &mcp,
             resume: None,
             builder: true,
             reads_checked: false,
