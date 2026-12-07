@@ -133,7 +133,15 @@ toolchains = ["Rust"]
 program = "cargo"
 program_from = "Install Rust from https://rustup.rs"
 uses = ["eframe", "egui"]
-steps = "Use Rust with eframe/egui for the window and UI. Create a cargo project in app/ itself (app/Cargo.toml, not a folder inside app/) and run `cargo build` until it succeeds."
+steps = """Use Rust with eframe/egui 0.36. Create the project in app/ itself (app/Cargo.toml and app/src/main.rs). Do not leave Cargo's Hello, world!: in the first pass, implement the requested working screen and its core action, then compile and refine.
+
+From the first runnable version, support Craft Anything's screenshot check:
+- Parse --screenshot <path>. Without this flag, open normally and remain interactive.
+- With it, draw the real UI for at least 120 frames, then call ctx.request_screenshot(...) once. Its callback receives an egui::ColorImage after rendering. Convert its row-major pixels to RGBA bytes with pixel.to_array(), create image::RgbaImage::from_raw(width, height, rgba), and save that image as PNG to the exact path. In the generated app's Cargo.toml, add image = { version = "0.25", default-features = false, features = ["png"] }.
+- The screenshot callback is asynchronous: send its save result back to update with a channel. Close the viewport only after the PNG was saved successfully; on failure, print the error and exit nonzero. Keep requesting repaint about every 16 ms while screenshot mode is waiting, so it keeps drawing while unfocused.
+- Only in screenshot mode, create the viewport with egui::ViewportBuilder::with_active(false); on Windows also use egui::WindowLevel::AlwaysOnBottom. Do not lower the window on macOS or Linux.
+
+Build and exercise both paths: cargo build, then from app/ run cargo run -- --screenshot shots/now.png. Verify the path argument produces a readable, nonblank PNG, then repeat the build check after refinements. Craft Anything passes its own absolute screenshot path, so do not hard-code the example path."""
 
 [[stack]]
 name = "Unity"
