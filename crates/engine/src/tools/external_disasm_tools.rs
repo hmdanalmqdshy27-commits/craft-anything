@@ -1,8 +1,7 @@
-//! Thin, read-only wrappers over optional external disassemblers and decompilers: `objdump` (GNU
-//! binutils or LLVM) for one fixed operation at a time, `rizin` for one allow-listed read-only
-//! command, and ILSpy's command line (`ilspycmd`) for .NET assemblies. All run through the
-//! process runner (stdin closed, deadline, capped output); their raw text output is the
-//! result, paged by lines. The built-in engine never needs any of them.
+//! Thin, read-only wrappers over optional external analysis programs: objdump (GNU binutils or
+//! LLVM), Rizin (one allow-listed read-only command), ILSpy (ilspycmd), and FLOSS (JSON output for
+//! decoded, stack, tight and language-specific strings). All run as separate processes through
+//! the process runner (stdin closed, deadline, capped output). The built-in engine never needs them.
 
 use super::native_common::{params_json, spec};
 use super::static_input::{self, builder};
@@ -38,6 +37,17 @@ pub fn specs() -> Vec<ToolSpec> {
             Requires::Engine("rizin"),
             schema_of::<RizinParams>,
             native_rizin_command_run,
+        ),
+        spec(
+            "native_obfuscated_strings_analyze",
+            "Non-static strings",
+            "Run the optional FLOSS command-line tool against the active target or an absolute file path. It extracts non-static strings (stack, tight, decoded and language-specific); static strings are intentionally excluded because Craft Anything already has a built-in static string extractor. Returns structured, pageable JSON evidence. FLOSS must be installed separately and selected in Settings → Engines. Deep mode only.",
+            "Look for strings reconstructed or decoded during static analysis.",
+            Toolset::Native,
+            Effects::NATIVE_EVIDENCE,
+            Requires::Engine("floss"),
+            schema_of::<FlossParams>,
+            native_obfuscated_strings_analyze,
         ),
         spec(
             "managed_ilspy_decompile",
@@ -423,9 +433,313 @@ fn managed_ilspy_decompile(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutpu
     text_evidence(ctx, "managed_ilspy_decompile", input.subject, params_json(&p), &exe, &args, &out, p.offset, p.limit, what)
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// FLOSS: non-static strings from an optional external analysis program.
+
+/// String classes that FLOSS can extract in addition to ordinary static strings. Static strings
+/// stay with Craft Anything's built-in extractor, so this integration asks FLOSS only for these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FlossStringType {
+    Stack,
+    Tight,
+    Decoded,
+    Language,
+}
+
+impl FlossStringType {
+    fn cli(self) -> &'static str {
+        match self {
+            Self::Stack => "stack",
+            Self::Tight => "tight",
+            Self::Decoded => "decoded",
+            Self::Language => "language",
+        }
+    }
+
+    fn json_key(self) -> &'static str {
+        match self {
+            Self::Stack => "stack_strings",
+            Self::Tight => "tight_strings",
+            Self::Decoded => "decoded_strings",
+            Self::Language => "language_strings",
+        }
+    }
+}
+
+const FLOSS_STRING_TYPES: &[FlossStringType] =
+    &[FlossStringType::Stack, FlossStringType::Tight, FlossStringType::Decoded, FlossStringType::Language];
+
+fn floss_minimum_length() -> usize {
+    4
+}
+
+fn floss_limit() -> usize {
+    2000
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlossParams {
+    /// Absolute path to a file; the active target when omitted.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Non-static string classes to request. Empty means stack, tight, decoded and language.
+    #[serde(default)]
+    pub string_types: Vec<FlossStringType>,
+    /// Minimum number of characters in a recovered string (1–256, default 4).
+    #[serde(default = "floss_minimum_length")]
+    pub minimum_length: usize,
+    /// First result to return.
+    #[serde(default)]
+    pub offset: usize,
+    /// Results per page (1–2000, default 2000).
+    #[serde(default = "floss_limit")]
+    pub limit: usize,
+}
+
+fn selected_floss_types(types: &[FlossStringType]) -> Vec<FlossStringType> {
+    let requested = if types.is_empty() { FLOSS_STRING_TYPES } else { types };
+    let mut unique = Vec::with_capacity(requested.len());
+    for kind in requested {
+        if !unique.contains(kind) {
+            unique.push(*kind);
+        }
+    }
+    unique
+}
+
+/// Build a FLOSS 3.2 CLI invocation without a shell. The final double-dash terminates the
+/// multi-value --only option and protects a sample path that begins with a dash.
+fn floss_args(types: &[FlossStringType], minimum_length: usize, file: &Path) -> Result<Vec<String>, ToolError> {
+    if !(1..=256).contains(&minimum_length) {
+        return Err(ToolError::invalid("minimum_length must be between 1 and 256"));
+    }
+
+    let mut args = vec!["-j".to_string(), "--minimum-length".to_string(), minimum_length.to_string(), "--only".to_string()];
+    args.extend(selected_floss_types(types).into_iter().map(|kind| kind.cli().to_string()));
+    args.push("--".to_string());
+    args.push(file.display().to_string());
+    Ok(args)
+}
+
+struct FlossPage {
+    version: Option<String>,
+    strings: Vec<Value>,
+    total: usize,
+    missing_types: Vec<String>,
+    malformed_records: usize,
+}
+
+/// Read only the documented strings groups and normalize their useful fields. Missing groups are
+/// reported, not treated as a parse failure: FLOSS schema fields can vary by release.
+fn floss_page(doc: &Value, types: &[FlossStringType], offset: usize, limit: usize) -> Result<FlossPage, ToolError> {
+    let groups = doc.get("strings").and_then(Value::as_object)
+        .ok_or_else(|| ToolError::new(ErrorCode::GarbledOutput, "FLOSS returned JSON without a strings object."))?;
+
+    let mut records = Vec::new();
+    let mut missing_types = Vec::new();
+    let mut malformed_records = 0usize;
+
+    for kind in selected_floss_types(types) {
+        let key = kind.json_key();
+        let Some(group) = groups.get(key) else {
+            missing_types.push(key.to_string());
+            continue;
+        };
+        let Some(group) = group.as_array() else {
+            return Err(ToolError::new(ErrorCode::GarbledOutput, format!("FLOSS returned a non-array value for {key}.")));
+        };
+
+        for entry in group {
+            let Some(value) = entry.get("string").or_else(|| entry.get("value")).and_then(Value::as_str) else {
+                malformed_records += 1;
+                continue;
+            };
+            let mut record = json!({
+                "type": kind.cli(),
+                "string": value,
+            });
+            for field in [
+                "address",
+                "offset",
+                "encoding",
+                "decoding_routine",
+                "decoded_at",
+                "stack_frame",
+                "stack_frame_offset",
+                "function",
+                "function_address",
+                "program_counter",
+                "stack_pointer",
+                "original_stack_pointer",
+                "frame_offset",
+                "address_type",
+                "language",
+            ] {
+                if let Some(v) = entry.get(field) {
+                    record[field] = v.clone();
+                }
+            }
+            records.push(record);
+        }
+    }
+
+    let total = records.len();
+    let version = doc.get("metadata").and_then(|m| m.get("version")).and_then(Value::as_str).map(str::to_string);
+    let strings = records.into_iter().skip(offset).take(limit.clamp(1, 2000)).collect();
+
+    Ok(FlossPage { version, strings, total, missing_types, malformed_records })
+}
+
+fn native_obfuscated_strings_analyze(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let p: FlossParams = parse_params(params)?;
+    let input = static_input::load(ctx, p.path.as_deref(), static_input::DEFAULT_MAX_BYTES)?;
+    let requested = selected_floss_types(&p.string_types);
+    let args = floss_args(&requested, p.minimum_length, &input.path)?;
+    let exe = locate(ctx, "floss")?;
+
+    ctx.report(None, format!("Extracting non-static strings from {} with FLOSS", input.name));
+    let cancel = ctx.cancel.clone();
+    let out = Process::new(&exe)
+        .args(&args)
+        .env("FLOSS_LOAD_VIV_WORKSPACE", "0")
+        .env("FLOSS_SAVE_WORKSPACE", "0")
+        .timeout(Duration::from_secs(300))
+        .idle_timeout(Duration::from_secs(120))
+        .stdout_cap(16 << 20)
+        .stderr_cap(1 << 20)
+        .cancel_when(move || cancel.is_cancelled())
+        .label("floss")
+        .run()?;
+    ctx.cancel.check()?;
+
+    if !out.success {
+        return Err(craft_anything_platform::process::nonzero_error("floss", &out));
+    }
+    if out.stdout_truncated {
+        return Err(ToolError::new(ErrorCode::OverLimit, "FLOSS returned more than 16 MiB of JSON, so the incomplete result was not used.")
+            .with_remediation("Choose fewer string types, analyse a smaller file, or use a higher minimum_length."));
+    }
+    let doc: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
+        ToolError::new(ErrorCode::GarbledOutput, format!("FLOSS returned JSON that Craft Anything could not read: {e}"))
+            .with_remediation("Use a current standalone FLOSS release and check its stderr output.")
+    })?;
+
+    let page = floss_page(&doc, &requested, p.offset, p.limit)?;
+    let limit = p.limit.clamp(1, 2000);
+    let returned = page.strings.len();
+    let mut limitations = vec![Limitation::new(
+        "external_analysis",
+        "These are best-effort results from an independently versioned static-analysis program; Craft Anything does not independently validate the strings or their classifications.",
+    )];
+    if !page.missing_types.is_empty() {
+        limitations.push(Limitation::new(
+            "missing_result_groups",
+            format!("FLOSS omitted these requested result groups: {}.", page.missing_types.join(", ")),
+        ));
+    }
+    if page.malformed_records > 0 {
+        limitations.push(Limitation::new(
+            "malformed_result_entries",
+            format!("{} result entries had no string value and were omitted.", page.malformed_records),
+        ));
+    }
+
+    let result = builder(ctx, "native_obfuscated_strings_analyze", input.subject, params_json(&p))
+        .result(json!({
+            "tool": "FLOSS",
+            "version": page.version,
+            "source": input.name,
+            "requested_types": requested.iter().map(|kind| kind.cli()).collect::<Vec<_>>(),
+            "total": page.total,
+            "offset": p.offset,
+            "limit": limit,
+            "returned": returned,
+            "missing_types": page.missing_types,
+            "malformed_records_ignored": page.malformed_records,
+            "strings": page.strings,
+        }))
+        .summary(format!("FLOSS recovered {} non-static strings from {}.", page.total, input.name))
+        .confidence(Confidence::Observed)
+        .authority(Authority::OutsideService)
+        .limitations(limitations)
+        .coverage(Coverage::page(returned as u64, page.total as u64, p.offset as u64))
+        .build()?;
+    Ok(ToolOutput::evidence(result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floss_requests_only_non_static_groups_and_protects_the_sample_path() {
+        let path = Path::new("/tmp/-sample.exe");
+        assert_eq!(
+            floss_args(&[], 4, path).unwrap(),
+            vec![
+                "-j", "--minimum-length", "4", "--only",
+                "stack", "tight", "decoded", "language", "--", "/tmp/-sample.exe"
+            ]
+        );
+        assert_eq!(
+            floss_args(&[FlossStringType::Decoded, FlossStringType::Stack, FlossStringType::Decoded], 8, path).unwrap(),
+            vec![
+                "-j", "--minimum-length", "8", "--only",
+                "decoded", "stack", "--", "/tmp/-sample.exe"
+            ]
+        );
+        assert!(floss_args(&[], 0, path).is_err());
+        assert!(floss_args(&[], 257, path).is_err());
+    }
+
+    #[test]
+    fn floss_json_normalizes_selected_groups_and_pages_results() {
+        let doc = json!({
+            "metadata": {"version": "3.2.0"},
+            "strings": {
+                "stack_strings": [{"string": "stack", "offset": 16, "encoding": "ASCII", "stack_frame": "0x1000"}],
+                "tight_strings": [{"value": "tight", "address": "0x2000"}],
+                "decoded_strings": [{"string": "decoded", "decoding_routine": "0x3000", "decoded_at": "0x3010"}],
+                "language_strings": [{"string": "rust", "language": "rust", "encoding": "UTF-8"}],
+                "static_strings": [{"string": "must not be included"}]
+            }
+        });
+        let page = floss_page(&doc, FLOSS_STRING_TYPES, 1, 2).unwrap();
+        assert_eq!(page.version.as_deref(), Some("3.2.0"));
+        assert_eq!(page.total, 4);
+        assert_eq!(page.strings.len(), 2);
+        assert_eq!(page.strings[0]["type"], "tight");
+        assert_eq!(page.strings[0]["string"], "tight");
+        assert_eq!(page.strings[0]["address"], "0x2000");
+        assert_eq!(page.strings[1]["type"], "decoded");
+        assert_eq!(page.strings[1]["decoding_routine"], "0x3000");
+        assert!(page.missing_types.is_empty());
+        assert_eq!(page.malformed_records, 0);
+    }
+
+    #[test]
+    fn floss_json_reports_missing_groups_and_skips_malformed_records() {
+        let doc = json!({
+            "strings": {
+                "stack_strings": [{"offset": 1}],
+                "decoded_strings": [{"string": "decoded"}]
+            }
+        });
+        let page = floss_page(&doc, FLOSS_STRING_TYPES, 0, 20).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.malformed_records, 1);
+        assert!(page.missing_types.contains(&"tight_strings".to_string()));
+        assert!(page.missing_types.contains(&"language_strings".to_string()));
+    }
+
+    #[test]
+    fn floss_json_refuses_a_broken_strings_group() {
+        let doc = json!({"strings": {"decoded_strings": "not an array"}});
+        assert!(floss_page(&doc, &[FlossStringType::Decoded], 0, 10).is_err());
+    }
 
     #[test]
     fn ilspy_flags() {

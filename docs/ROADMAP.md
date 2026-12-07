@@ -1301,6 +1301,9 @@ Owner: open · Status: in progress
 - [ ] Live check of #2425 with a real Ghidra 12.1.4 or 12.2: `memory_gb = 1` gives `-Xmx1G` for the
       analysis and the bridge
 
+- [ ] Add optional non-static string extraction with FLOSS (`native_obfuscated_strings_analyze`): a separate, manually installed executable; Deep-only; no dependency or bundled binary. Issue [#4](https://github.com/hmdanalmqdshy27-commits/craft-anything/issues/4).
+      — claimed: ChatGPT, branch `feature/r1.5-obfuscated-strings`
+
 ### R1.6 Headless first
 Owner: maintainers · Status: in progress
 - [x] Give Linux-specific Clang guidance in Unreal's guided installer when the bundled compiler

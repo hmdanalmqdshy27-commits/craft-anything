@@ -192,6 +192,7 @@ mod tests {
             "core_target_triage",
             "native_function_pseudocode",
             "native_strings_browse",
+            "native_obfuscated_strings_analyze",
             "js_app_map",
             "web_page_show",
             "game_archives_list",
