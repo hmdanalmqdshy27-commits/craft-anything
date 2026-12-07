@@ -96,7 +96,7 @@ fn parse_pattern(prompt: &str) -> Result<Pattern, ToolError> {
         Ok(Pattern::Stone)
     } else {
         Err(ToolError::invalid("the built-in texture generator needs a supported pattern or material keyword")
-            .with_remediation("Use checkerboard, grid, stripes, dots, gradient, brick, wood, stone, water or sky. Add up to two #RRGGBB colours."));
+            .with_remediation("Use checkerboard, grid, stripes, dots, gradient, brick, wood, stone, water or sky. Add up to two #RRGGBB colours."))
     }
 }
 
