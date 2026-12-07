@@ -1527,8 +1527,10 @@ fn builds(app: &mut CraftApp, ui: &mut Ui) {
                 let cost = m.cost(craft_anything_engines::assets::Shape::Square);
                 let label = if cost > 0.0 {
                     format!("{} · {} {}", m.name, crate::usage::asset_cost_words(cost), tr("a picture"))
-                } else {
+                } else if m.provider == craft_anything_engines::assets::comfyui::ID {
                     format!("{} · {}", m.name, tr("on your server"))
+                } else {
+                    format!("{} · {}", m.name, tr("free, built in"))
                 };
                 let on = a.image_model.as_deref() == Some(m.id.as_str());
                 if widgets::menu_item(ui, on, label).on_hover_text(&m.licence).clicked() && !on {

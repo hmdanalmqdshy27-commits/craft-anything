@@ -1,6 +1,6 @@
-//! Generated game assets: pictures (textures, skies, concept art) and game-ready 3D models, made
-//! by a paid provider. Each provider is an [`AssetProvider`]; an [`AssetProviders`] registry holds
-//! them (built in: [`fal::Fal`]). The models and their prices come from the `assets.toml` table
+//! Generated game assets: pictures (textures, skies, concept art) and game-ready 3D models, made by
+//! hosted providers or first-party procedural code. Each provider is an [`AssetProvider`]; an
+//! [`AssetProviders`] registry holds hosted providers (built in: [`fal::Fal`]). The models and their prices come from the `assets.toml` table
 //! ([`Catalogue`]), so a cost is known before anything is spent, and every generation reports
 //! what it cost. Audio would be one more [`AssetRequest`] variant and table.
 
@@ -10,6 +10,7 @@ pub mod comfyui;
 /// reached it before failing), so the caller can count the cost.
 pub const BILLED: &str = "billed";
 pub mod fal;
+pub mod procedural;
 
 use craft_anything_evidence::{ErrorCode, ToolError};
 use serde::Deserialize;
@@ -379,7 +380,7 @@ mod tests {
         assert_eq!(t.image_model(Some("flux-dev")).unwrap().size_by, SizeBy::ImageSize, "a named size unless the table says otherwise");
         for m in t.images() {
             // ComfyUI is added by the engine from the person's settings (it has an address to set).
-            assert!(AssetProviders::built_in().get(&m.provider).is_some() || m.provider == comfyui::ID, "{} names an unknown provider", m.id);
+            assert!(AssetProviders::built_in().get(&m.provider).is_some() || m.provider == comfyui::ID || m.provider == procedural::ID, "{} names an unknown provider", m.id);
         }
         let comfy = t.image_model(Some("comfyui")).unwrap();
         assert_eq!((comfy.cost(Shape::Square), comfy.cost(Shape::Wide)), (0.0, 0.0), "a server of your own costs nothing");
