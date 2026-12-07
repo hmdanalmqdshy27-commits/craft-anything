@@ -9,6 +9,7 @@
 pub mod agent;
 pub mod anthropic;
 pub mod billing;
+pub mod capability;
 pub mod cli_agents;
 pub mod config;
 pub mod context;

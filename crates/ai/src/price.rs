@@ -42,14 +42,90 @@ pub fn cost(model: &str, usage: &Usage, overrides: &BTreeMap<String, Price>, loc
 }
 
 /// Running totals for a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetError {
+    InvalidRequestId,
+    InvalidBudget,
+    InvalidMaximumCost,
+    DuplicateReservation,
+    UnknownSpend,
+    BudgetExceeded,
+    MissingReservation,
+    UnknownSettlement,
+    SettlementExceededReservation,
+}
+
+/// Evidence behind a per-turn cost figure. Local compute cost is not represented as free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CostBasis {
+    ProviderReported,
+    PriceCatalogEstimate,
+    UserHosted,
+    Unknown,
+}
+
+impl CostBasis {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProviderReported => "provider_reported",
+            Self::PriceCatalogEstimate => "price_catalog_estimate",
+            Self::UserHosted => "user_hosted",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn confidence(self) -> CostConfidence {
+        match self {
+            Self::ProviderReported => CostConfidence::Confirmed,
+            Self::PriceCatalogEstimate => CostConfidence::Estimated,
+            Self::UserHosted | Self::Unknown => CostConfidence::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CostConfidence {
+    Confirmed,
+    Estimated,
+    Unknown,
+}
+
+impl CostConfidence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Estimated => "estimated",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Classify the existing price result without claiming that user-hosted compute is free.
+pub fn cost_basis(local: bool, cost: Option<f64>) -> CostBasis {
+    if local {
+        CostBasis::UserHosted
+    } else if cost.is_some() {
+        CostBasis::PriceCatalogEstimate
+    } else {
+        CostBasis::Unknown
+    }
+}
+
+/// Existing session usage totals plus in-flight request reservations. Per-turn entries remain in
+/// the engine's existing model_turn journal; this type adds no second persistence store.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Meter {
     pub usage: Usage,
+    /// Estimated provider charges in USD, not total local/server operating cost.
     pub cost_usd: f64,
-    /// False once any turn had an unknown price.
+    /// False once any turn had an unknown provider charge.
     pub cost_known: bool,
     turns: u64,
+    reservations: BTreeMap<String, f64>,
 }
+
+/// Shared public name for the existing meter and its reservation contract.
+pub type UsageLedger = Meter;
 
 impl Meter {
     pub fn add(&mut self, usage: Usage, cost: Option<f64>) {
@@ -59,15 +135,141 @@ impl Meter {
         self.turns += 1;
         self.usage.add(usage);
         match cost {
-            Some(c) => self.cost_usd += c,
-            None => self.cost_known = false,
+            Some(c) if c.is_finite() && c >= 0.0 => self.cost_usd += c,
+            _ => self.cost_known = false,
         }
+    }
+
+    /// Reserve a conservative maximum charge before sending a paid request. Concurrent callers
+    /// in one budget domain must share this ledger under exclusive access.
+    pub fn reserve_budget(&mut self, request_id: &str, maximum_cost_usd: f64, budget_usd: f64) -> Result<(), BudgetError> {
+        if request_id.trim().is_empty() {
+            return Err(BudgetError::InvalidRequestId);
+        }
+        if !budget_usd.is_finite() || budget_usd < 0.0 {
+            return Err(BudgetError::InvalidBudget);
+        }
+        if !maximum_cost_usd.is_finite() || maximum_cost_usd < 0.0 {
+            return Err(BudgetError::InvalidMaximumCost);
+        }
+        if self.reservations.contains_key(request_id) {
+            return Err(BudgetError::DuplicateReservation);
+        }
+        if self.turns > 0 && !self.cost_known {
+            return Err(BudgetError::UnknownSpend);
+        }
+        if !self.cost_usd.is_finite() || self.cost_usd < 0.0 {
+            return Err(BudgetError::UnknownSpend);
+        }
+        let reserved = self.reserved_usd();
+        let committed = self.cost_usd + reserved;
+        if !reserved.is_finite() || !committed.is_finite() || maximum_cost_usd > budget_usd - committed {
+            return Err(BudgetError::BudgetExceeded);
+        }
+        self.reservations.insert(request_id.to_string(), maximum_cost_usd);
+        Ok(())
+    }
+
+    /// Release only if the caller knows that the request was never sent.
+    pub fn release_budget(&mut self, request_id: &str) -> bool {
+        self.reservations.remove(request_id).is_some()
+    }
+
+    /// Record a completed request and settle its reservation. Unknown or over-cap spend is
+    /// recorded before the corresponding error is returned, so it cannot silently disappear.
+    pub fn settle_reserved(
+        &mut self,
+        request_id: &str,
+        usage: Usage,
+        actual_cost_usd: Option<f64>,
+    ) -> Result<(), BudgetError> {
+        let Some(reserved) = self.reservations.remove(request_id) else {
+            return Err(BudgetError::MissingReservation);
+        };
+        let valid_cost = actual_cost_usd.filter(|cost| cost.is_finite() && *cost >= 0.0);
+        self.add(usage, valid_cost);
+        let Some(actual) = valid_cost else {
+            return Err(BudgetError::UnknownSettlement);
+        };
+        if actual > reserved {
+            return Err(BudgetError::SettlementExceededReservation);
+        }
+        Ok(())
+    }
+
+    pub fn reserved_usd(&self) -> f64 {
+        self.reservations.values().copied().sum()
+    }
+
+    pub fn reservations_len(&self) -> usize {
+        self.reservations.len()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_basis_distinguishes_estimates_unknown_prices_and_user_hosted_compute() {
+        assert_eq!(cost_basis(false, Some(0.25)), CostBasis::PriceCatalogEstimate);
+        assert_eq!(cost_basis(false, None), CostBasis::Unknown);
+        assert_eq!(cost_basis(true, Some(0.0)), CostBasis::UserHosted);
+        assert_eq!(CostBasis::ProviderReported.confidence(), CostConfidence::Confirmed);
+        assert_eq!(cost_basis(false, Some(0.25)).confidence(), CostConfidence::Estimated);
+        assert_eq!(cost_basis(true, Some(0.0)).confidence(), CostConfidence::Unknown);
+    }
+
+    #[test]
+    fn reservations_cover_in_flight_requests_and_unknown_spend_blocks_new_paid_work() {
+        let mut ledger = UsageLedger::default();
+        assert_eq!(ledger.reserve_budget("request-a", 6.0, 10.0), Ok(()));
+        assert_eq!(ledger.reserve_budget("request-b", 5.0, 10.0), Err(BudgetError::BudgetExceeded));
+        assert_eq!(ledger.reserved_usd(), 6.0);
+        assert_eq!(ledger.reservations_len(), 1);
+        assert_eq!(
+            ledger.settle_reserved("request-a", Usage { input_tokens: 10, ..Usage::default() }, Some(5.5)),
+            Ok(())
+        );
+        assert_eq!(ledger.cost_usd, 5.5);
+        assert_eq!(ledger.usage.input_tokens, 10);
+        ledger.add(Usage::default(), None);
+        assert_eq!(ledger.reserve_budget("request-c", 1.0, 10.0), Err(BudgetError::UnknownSpend));
+    }
+
+    #[test]
+    fn a_settlement_over_the_reserved_maximum_is_recorded_and_reported() {
+        let mut ledger = UsageLedger::default();
+        assert_eq!(ledger.reserve_budget("request-a", 1.0, 2.0), Ok(()));
+        assert_eq!(
+            ledger.settle_reserved("request-a", Usage { output_tokens: 20, ..Usage::default() }, Some(1.2)),
+            Err(BudgetError::SettlementExceededReservation)
+        );
+        assert_eq!(ledger.cost_usd, 1.2);
+        assert_eq!(ledger.usage.output_tokens, 20);
+        assert_eq!(ledger.reservations_len(), 0);
+    }
+
+    #[test]
+    fn unknown_settlement_is_recorded_and_blocks_subsequent_paid_reservations() {
+        let mut ledger = UsageLedger::default();
+        assert_eq!(ledger.reserve_budget("request-a", 1.0, 2.0), Ok(()));
+        assert_eq!(
+            ledger.settle_reserved("request-a", Usage { input_tokens: 3, ..Usage::default() }, None),
+            Err(BudgetError::UnknownSettlement)
+        );
+        assert_eq!(ledger.usage.input_tokens, 3);
+        assert_eq!(ledger.reserve_budget("request-b", 0.1, 2.0), Err(BudgetError::UnknownSpend));
+    }
+
+    #[test]
+    fn an_unambiguous_unsent_request_can_release_its_reservation() {
+        let mut ledger = UsageLedger::default();
+        assert_eq!(ledger.reserve_budget("request-a", 1.0, 2.0), Ok(()));
+        assert!(ledger.release_budget("request-a"));
+        assert!(!ledger.release_budget("request-a"));
+        assert_eq!(ledger.reserved_usd(), 0.0);
+    }
 
     #[test]
     fn price_math() {
