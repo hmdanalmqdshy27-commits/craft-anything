@@ -81,7 +81,11 @@ Fixed:
 - Rizin debug sessions (`native_rizin_session_begin`, `_command_run`, `_show`, `_end`): **New**.
   Start, registers, error lines and close checked with Rizin 0.9.1 on Windows; the debugged
   program's own console output isn't captured.
-- FLOSS (`native_obfuscated_strings_analyze`): **Unverified** against a real executable. The CLI contract targets stable FLOSS v3.2.0: it requests only stack, tight, decoded and language-specific strings as JSON, and normalizes the versioned result into pages. Unit tests are added but not yet run. FLOSS is Apache-2.0 and runs as a separate local process; standalone release archives are available for Windows, macOS and Linux (about 32–43 MB). Install it yourself and set the executable in Settings → Engines. It needs no account or paid API, but uses local CPU and memory; upstream v3.2.0 documents PE and basic ELF support.
+- FLOSS (`native_obfuscated_strings_analyze`): **Unverified** against a real executable. The CLI contract targets stable [v3.2.0](https://github.com/mandiant/flare-floss/releases/tag/v3.2.0): it requests only stack, tight, decoded and language-specific strings as JSON, and normalizes the versioned result into pages. Unit tests are added but not yet run. FLOSS is [Apache-2.0](https://github.com/mandiant/flare-floss/blob/v3.2.0/LICENSE.txt) and runs as a separate local process; no FLOSS code or executable is bundled and no Rust dependency is added. The upstream release provides standalone archives for Windows, macOS and Linux; their published SHA-256 digests are:
+  - Linux (44,286,277 bytes): `c449366960b688769b6510662cd6db6a3bf9edada4e8a8878056becd324df52c`
+  - macOS (33,598,560 bytes): `dda11c1e07694b5eb9a9587f6c32dee01cc032376657e6d597f6f95cc0ed9c61`
+  - Windows (33,134,130 bytes): `c0c73bb99d043fedd8e913038b65d1591fd6308cd938d8a91df87b733b369af5`
+  Download and verify the appropriate archive yourself, then set the executable path in Settings → Engines. It needs no account or paid API, but uses local CPU and memory; upstream v3.2.0 documents PE and basic ELF support.
 - Vineflower (`java_vineflower_decompile`): **Verified** on Linux x86-64 with OpenJDK 21.0.12.1
   and the pinned Vineflower 1.12.0, against Apache Commons IO 2.16.1 (497 KB, 374 entries):
   253 source files, exit 0. `org.apache.commons.io.FileUtils` came back at 1,350 lines, and the
