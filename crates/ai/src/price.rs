@@ -242,6 +242,7 @@ mod tests {
     fn cost_basis_distinguishes_estimates_unknown_prices_and_user_hosted_compute() {
         assert_eq!(cost_basis(false, Some(0.25)), CostBasis::PriceCatalogEstimate);
         assert_eq!(cost_basis(false, None), CostBasis::Unknown);
+        assert_eq!(cost_basis(false, Some(f64::NAN)), CostBasis::Unknown);
         assert_eq!(cost_basis(true, Some(0.0)), CostBasis::UserHosted);
         assert_eq!(CostBasis::ProviderReported.confidence(), CostConfidence::Confirmed);
         assert_eq!(cost_basis(false, Some(0.25)).confidence(), CostConfidence::Estimated);
@@ -309,6 +310,9 @@ mod tests {
         assert_eq!(ledger.quota_usage("free-model", "2026-12-07"), 7);
         assert_eq!(ledger.quota_usage("free-model", "2026-12-08"), 2);
         assert_eq!(ledger.quota_usage("other-model", "2026-12-07"), 9);
+        assert_eq!(ledger.record_quota_usage("overflow", "window", u64::MAX), Ok(()));
+        assert_eq!(ledger.record_quota_usage("overflow", "window", 1), Ok(()));
+        assert_eq!(ledger.quota_usage("overflow", "window"), u64::MAX);
         assert_eq!(ledger.record_quota_usage("", "2026-12-07", 1), Err(BudgetError::InvalidQuotaKey));
     }
 

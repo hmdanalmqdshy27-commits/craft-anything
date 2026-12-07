@@ -46,7 +46,7 @@ Existing model_turn journal entries now carry cost_basis, cost_confidence, and c
 - unknown / unknown: no supported price was known.
 - provider_reported / confirmed is reserved for an adapter that can provide an authoritative billed amount. Current model adapters do not claim it.
 
-The ledger does not read or store API keys, account credentials, or request headers.
+The ledger does not read or store API keys, account credentials, or request headers. Its quota counters and in-flight reservations are session-memory state in this first slice; they are not yet persisted or shared across app restarts. Durable project/account quota enforcement needs an owner-approved persistence adapter and a single shared budget scope, not another parallel ledger.
 
 ## Deliberate non-goals
 
