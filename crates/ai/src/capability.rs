@@ -107,9 +107,6 @@ impl CapabilityRegistry {
                 if quota.amount == 0 || quota.unit.trim().is_empty() || quota.period.trim().is_empty() {
                     return Err(RegistryError::InvalidQuota);
                 }
-                if quota.resets_at.as_deref().is_some_and(|date| !valid_date_shape(date)) {
-                    return Err(RegistryError::InvalidVerificationDate);
-                }
             }
             _ => {}
         }
