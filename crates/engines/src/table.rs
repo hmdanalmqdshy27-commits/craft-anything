@@ -571,6 +571,7 @@ pub const ENGINES: &[ExternalEngine] = &[
         path_setting: true,
         install: Install::Pinned(RIZIN_PINS),
     },
+    manual("floss", "FLOSS", "Recover decoded, stack, tight and language-specific strings", &["floss"], &["floss.exe"]),
     manual("rtl433", "rtl_433", "Decoding radio recordings", &["rtl_433"], &["rtl_433.exe"]),
     ExternalEngine {
         id: "vineflower",

@@ -81,6 +81,7 @@ Fixed:
 - Rizin debug sessions (`native_rizin_session_begin`, `_command_run`, `_show`, `_end`): **New**.
   Start, registers, error lines and close checked with Rizin 0.9.1 on Windows; the debugged
   program's own console output isn't captured.
+- FLOSS (`native_obfuscated_strings_analyze`): **Unverified** against a real executable. The adapter requests only non-static string groups, parses the versioned JSON result, and tests argument construction, result normalization and paging. Install FLOSS separately and set its path in Settings → Engines.
 - Vineflower (`java_vineflower_decompile`): **Verified** on Linux x86-64 with OpenJDK 21.0.12.1
   and the pinned Vineflower 1.12.0, against Apache Commons IO 2.16.1 (497 KB, 374 entries):
   253 source files, exit 0. `org.apache.commons.io.FileUtils` came back at 1,350 lines, and the
