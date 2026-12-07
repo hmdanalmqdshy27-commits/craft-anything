@@ -35,7 +35,9 @@ A free-tier candidate is eligible only when quota_remaining is Some(true). Unkno
 
 For a paid route, the router reserves RouteCandidate.maximum_cost_usd in the supplied UsageLedger before returning the selection. The value must be a conservative per-request ceiling, not an average or expected estimate. The same ledger must be shared under exclusive access by all concurrent requests in the same budget domain; a per-conversation ledger cannot enforce a project-wide or account-wide cap on its own.
 
-After a completed request, call settle_reserved(request_id, usage, actual_cost_usd). It records usage even when actual cost is unknown or exceeds the reserved ceiling. Unknown settlement makes subsequent paid reservations fail closed; exceeding the reservation is reported after the actual charge is recorded. Use release_budget only when the request is known not to have been sent. For ambiguous timeouts or connection loss, keep the reservation until the outcome is reconciled; do not auto-retry a possibly billed request.
+After a completed paid request, call settle_reserved(request_id, usage, actual_cost_usd). It records usage even when actual cost is unknown or exceeds the reserved ceiling. A settled request ID cannot be reserved or settled again. Unknown settlement makes subsequent paid reservations fail closed; exceeding the reservation is reported after the actual charge is recorded. Use release_budget only when the request is known not to have been sent. For ambiguous timeouts or connection loss, keep the reservation until the outcome is reconciled; do not auto-retry a possibly billed request.
+
+For a completed free-tier request, call record_quota_usage(capability_id, period_key, units). The same ledger aggregates consumption by capability and period; the adapter derives remaining quota using its published quota and authoritative reset information. Use a stable period key for the provider's actual quota window.
 
 Existing model_turn journal entries now carry cost_basis, cost_confidence, and cost_scope alongside the existing token and cost_usd fields:
 

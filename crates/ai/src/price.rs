@@ -2,7 +2,7 @@
 
 use crate::config::Price;
 use crate::model::Usage;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const fn p(input: f64, output: f64, cache_read: f64) -> Price {
     Price { input_per_mtok: input, output_per_mtok: output, cache_read_per_mtok: Some(cache_read), cache_write_per_mtok: None }
@@ -47,6 +47,7 @@ pub enum BudgetError {
     InvalidRequestId,
     InvalidBudget,
     InvalidMaximumCost,
+    InvalidQuotaKey,
     DuplicateReservation,
     UnknownSpend,
     BudgetExceeded,
@@ -104,7 +105,7 @@ impl CostConfidence {
 pub fn cost_basis(local: bool, cost: Option<f64>) -> CostBasis {
     if local {
         CostBasis::UserHosted
-    } else if cost.is_some() {
+    } else if cost.is_some_and(|amount| amount.is_finite() && amount >= 0.0) {
         CostBasis::PriceCatalogEstimate
     } else {
         CostBasis::Unknown
@@ -122,6 +123,8 @@ pub struct Meter {
     pub cost_known: bool,
     turns: u64,
     reservations: BTreeMap<String, f64>,
+    settled_requests: BTreeSet<String>,
+    quota_usage: BTreeMap<(String, String), u64>,
 }
 
 /// Shared public name for the existing meter and its reservation contract.
@@ -135,7 +138,12 @@ impl Meter {
         self.turns += 1;
         self.usage.add(usage);
         match cost {
-            Some(c) if c.is_finite() && c >= 0.0 => self.cost_usd += c,
+            Some(c) if c.is_finite() && c >= 0.0 => {
+                self.cost_usd += c;
+                if !self.cost_usd.is_finite() {
+                    self.cost_known = false;
+                }
+            }
             _ => self.cost_known = false,
         }
     }
@@ -152,7 +160,7 @@ impl Meter {
         if !maximum_cost_usd.is_finite() || maximum_cost_usd < 0.0 {
             return Err(BudgetError::InvalidMaximumCost);
         }
-        if self.reservations.contains_key(request_id) {
+        if self.reservations.contains_key(request_id) || self.settled_requests.contains(request_id) {
             return Err(BudgetError::DuplicateReservation);
         }
         if self.turns > 0 && !self.cost_known {
@@ -183,9 +191,13 @@ impl Meter {
         usage: Usage,
         actual_cost_usd: Option<f64>,
     ) -> Result<(), BudgetError> {
+        if self.settled_requests.contains(request_id) {
+            return Err(BudgetError::DuplicateReservation);
+        }
         let Some(reserved) = self.reservations.remove(request_id) else {
             return Err(BudgetError::MissingReservation);
         };
+        self.settled_requests.insert(request_id.to_string());
         let valid_cost = actual_cost_usd.filter(|cost| cost.is_finite() && *cost >= 0.0);
         self.add(usage, valid_cost);
         let Some(actual) = valid_cost else {
@@ -195,6 +207,22 @@ impl Meter {
             return Err(BudgetError::SettlementExceededReservation);
         }
         Ok(())
+    }
+
+    /// Add actual consumption to a capability's named quota period after a successful request.
+    /// The caller chooses a stable period key (for example "2026-12-07" or a provider reset ID).
+    pub fn record_quota_usage(&mut self, capability_id: &str, period_key: &str, units: u64) -> Result<(), BudgetError> {
+        if capability_id.trim().is_empty() || period_key.trim().is_empty() {
+            return Err(BudgetError::InvalidQuotaKey);
+        }
+        let used = self.quota_usage.entry((capability_id.to_string(), period_key.to_string())).or_default();
+        *used = used.saturating_add(units);
+        Ok(())
+    }
+
+    /// Actual recorded units for one capability and quota period.
+    pub fn quota_usage(&self, capability_id: &str, period_key: &str) -> u64 {
+        self.quota_usage.get(&(capability_id.to_string(), period_key.to_string())).copied().unwrap_or(0)
     }
 
     pub fn reserved_usd(&self) -> f64 {
@@ -269,6 +297,33 @@ mod tests {
         assert!(ledger.release_budget("request-a"));
         assert!(!ledger.release_budget("request-a"));
         assert_eq!(ledger.reserved_usd(), 0.0);
+    }
+
+    #[test]
+    fn quota_usage_is_aggregated_by_capability_and_period_without_overflow() {
+        let mut ledger = UsageLedger::default();
+        assert_eq!(ledger.record_quota_usage("free-model", "2026-12-07", 3), Ok(()));
+        assert_eq!(ledger.record_quota_usage("free-model", "2026-12-07", 4), Ok(()));
+        assert_eq!(ledger.record_quota_usage("free-model", "2026-12-08", 2), Ok(()));
+        assert_eq!(ledger.record_quota_usage("other-model", "2026-12-07", 9), Ok(()));
+        assert_eq!(ledger.quota_usage("free-model", "2026-12-07"), 7);
+        assert_eq!(ledger.quota_usage("free-model", "2026-12-08"), 2);
+        assert_eq!(ledger.quota_usage("other-model", "2026-12-07"), 9);
+        assert_eq!(ledger.record_quota_usage("", "2026-12-07", 1), Err(BudgetError::InvalidQuotaKey));
+    }
+
+    #[test]
+    fn a_settled_request_id_cannot_be_reserved_or_settled_twice() {
+        let mut ledger = UsageLedger::default();
+        assert_eq!(ledger.reserve_budget("request-a", 1.0, 2.0), Ok(()));
+        assert_eq!(ledger.settle_reserved("request-a", Usage { input_tokens: 4, ..Usage::default() }, Some(0.5)), Ok(()));
+        assert_eq!(ledger.reserve_budget("request-a", 1.0, 2.0), Err(BudgetError::DuplicateReservation));
+        assert_eq!(
+            ledger.settle_reserved("request-a", Usage { input_tokens: 4, ..Usage::default() }, Some(0.5)),
+            Err(BudgetError::DuplicateReservation)
+        );
+        assert_eq!(ledger.usage.input_tokens, 4);
+        assert_eq!(ledger.cost_usd, 0.5);
     }
 
     #[test]
