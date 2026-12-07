@@ -634,10 +634,12 @@ been run live.
       minutes. Read that markup as a call when it names an offered tool; when it names one that
       isn't, say so and name the tools it has, and ask again
       — claimed: youkaicountry, branch bugfix/r5.4-text-tool-calls
-- [ ] A local builder spends its rounds on the project file and never writes the app: run 4 had a
-      compiling `Cargo.toml` by check 3, its last, with `main.rs` still "Hello, world!". See whether
-      more rounds get there, or whether a small model needs the window and the `--screenshot`
-      option written for it (a template in the Rust steps)
+- [x] Give the Rust + egui stack a first-pass recipe for the requested working UI and
+      `--screenshot <path>`, using egui 0.36's rendered-image callback and a checked PNG write;
+      this closes the prompt/template gap, not the live small-model validation
+      — implemented in the user's fork: #1, branch `feature/r5.4-rust-egui-screenshot-recipe`
+- [ ] Run a small local model live with this recipe; record whether it writes the requested UI and
+      a nonblank screenshot, plus the model, context window, rounds and token use
 - [x] The model ran `cargo new app` in `app/` (commands run there), so the project landed in
       `app/app/` and every check said "No project to build found in app/ yet". The check now says
       where a cargo or npm project one folder down is, and the Rust steps say `app/Cargo.toml`,
