@@ -26,7 +26,7 @@ we don't have); source reviewed · **New** = added since the audit, unit-tested 
 | Formats, firmware, database | 11 | 0 | 0 | 1 | |
 | Runtime (process capture, native calls/UI) | 0 | 0 | 0 | 5 | run foreign code; not executed in the audit |
 | Frida | 0 | 0 | 0 | 9 | Frida not installed; parts of session handling are simulated in source |
-| Added since the audit | — | — | — | — | 16 new: `project_ai_requests_show`, `core_text_read`, `native_bytes_find`, `native_rust_binary_show`, `js_electron_fuses_show`, `formats_wasm_compare`, `packets_capture_show`, `packets_fields_show`, `engines_tshark_check`, `packets_inventory_show`, `native_objdump_run`, `native_rizin_command_run`, `native_gdb_session_begin`, `native_gdb_command_run`, `native_gdb_session_show`, `native_gdb_session_end` |
+| Added since the audit | — | — | — | — | 17 new: `project_ai_requests_show`, `core_text_read`, `native_bytes_find`, `native_rust_binary_show`, `js_electron_fuses_show`, `formats_wasm_compare`, `packets_capture_show`, `packets_fields_show`, `engines_tshark_check`, `packets_inventory_show`, `native_objdump_run`, `native_rizin_command_run`, `native_gdb_session_begin`, `native_gdb_command_run`, `native_gdb_session_show`, `native_gdb_session_end`, `native_obfuscated_strings_analyze` |
 
 ## Real-binary run (2026-10-21)
 
@@ -81,7 +81,7 @@ Fixed:
 - Rizin debug sessions (`native_rizin_session_begin`, `_command_run`, `_show`, `_end`): **New**.
   Start, registers, error lines and close checked with Rizin 0.9.1 on Windows; the debugged
   program's own console output isn't captured.
-- FLOSS (`native_obfuscated_strings_analyze`): **Unverified** against a real executable. The adapter requests only non-static string groups, parses the versioned JSON result, and tests argument construction, result normalization and paging. Install FLOSS separately and set its path in Settings → Engines.
+- FLOSS (`native_obfuscated_strings_analyze`): **Unverified** against a real executable. The CLI contract targets stable FLOSS v3.2.0: it requests only stack, tight, decoded and language-specific strings as JSON, and normalizes the versioned result into pages. Unit tests are added but not yet run. FLOSS is Apache-2.0 and runs as a separate local process; standalone release archives are available for Windows, macOS and Linux (about 32–43 MB). Install it yourself and set the executable in Settings → Engines. It needs no account or paid API, but uses local CPU and memory; upstream v3.2.0 documents PE and basic ELF support.
 - Vineflower (`java_vineflower_decompile`): **Verified** on Linux x86-64 with OpenJDK 21.0.12.1
   and the pinned Vineflower 1.12.0, against Apache Commons IO 2.16.1 (497 KB, 374 entries):
   253 source files, exit 0. `org.apache.commons.io.FileUtils` came back at 1,350 lines, and the

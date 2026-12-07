@@ -510,14 +510,14 @@ fn selected_floss_types(types: &[FlossStringType]) -> Vec<FlossStringType> {
     unique
 }
 
-/// Build a FLOSS CLI invocation without a shell. The final double-dash terminates the
-/// multi-value string-type option and protects a sample path that begins with a dash.
+/// Build a FLOSS 3.2 CLI invocation without a shell. The final double-dash terminates the
+/// multi-value --only option and protects a sample path that begins with a dash.
 fn floss_args(types: &[FlossStringType], minimum_length: usize, file: &Path) -> Result<Vec<String>, ToolError> {
     if !(1..=256).contains(&minimum_length) {
         return Err(ToolError::invalid("minimum_length must be between 1 and 256"));
     }
 
-    let mut args = vec!["-j".to_string(), "--minimum-length".to_string(), minimum_length.to_string(), "--string-type".to_string()];
+    let mut args = vec!["-j".to_string(), "--minimum-length".to_string(), minimum_length.to_string(), "--only".to_string()];
     args.extend(selected_floss_types(types).into_iter().map(|kind| kind.cli().to_string()));
     args.push("--".to_string());
     args.push(file.display().to_string());
@@ -571,6 +571,11 @@ fn floss_page(doc: &Value, types: &[FlossStringType], offset: usize, limit: usiz
                 "stack_frame_offset",
                 "function",
                 "function_address",
+                "program_counter",
+                "stack_pointer",
+                "original_stack_pointer",
+                "frame_offset",
+                "address_type",
                 "language",
             ] {
                 if let Some(v) = entry.get(field) {
@@ -600,7 +605,6 @@ fn native_obfuscated_strings_analyze(ctx: &mut Ctx<'_>, params: Value) -> Result
     let out = Process::new(&exe)
         .args(&args)
         .env("FLOSS_LOAD_VIV_WORKSPACE", "0")
-        .env("FLOSS_CACHE_ENABLE", "0")
         .timeout(Duration::from_secs(300))
         .idle_timeout(Duration::from_secs(120))
         .stdout_cap(16 << 20)
@@ -675,14 +679,14 @@ mod tests {
         assert_eq!(
             floss_args(&[], 4, path).unwrap(),
             vec![
-                "-j", "--minimum-length", "4", "--string-type",
+                "-j", "--minimum-length", "4", "--only",
                 "stack", "tight", "decoded", "language", "--", "/tmp/-sample.exe"
             ]
         );
         assert_eq!(
             floss_args(&[FlossStringType::Decoded, FlossStringType::Stack, FlossStringType::Decoded], 8, path).unwrap(),
             vec![
-                "-j", "--minimum-length", "8", "--string-type",
+                "-j", "--minimum-length", "8", "--only",
                 "decoded", "stack", "--", "/tmp/-sample.exe"
             ]
         );
