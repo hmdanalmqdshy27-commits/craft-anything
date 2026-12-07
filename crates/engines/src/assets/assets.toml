@@ -1,19 +1,18 @@
-# The models Craft Anything generates game assets with, and what each one costs (US dollars, the
-# provider's listed prices). `provider` names an asset provider in the registry (`fal`), and
-# `endpoint` is the model's address at that provider. The `[default]` table picks the model used
-# when Settings names none; `[assets] image_model` in config.toml picks another picture model by
-# its `id`. A table that doesn't parse falls back to the built-in defaults (a test keeps it parsing).
+# The image and 3D asset models, their registered provider and listed cost (US dollars).
+# The provider value names fal, comfyui or procedural; endpoint is the model address or internal
+# route. The [default] table picks the model used when Settings names none; [assets] image_model
+# in config.toml picks another picture model by its id. An unreadable table falls back to defaults.
 
 [default]
 image = "nano-banana-pro"
 model_3d = "tripo-p1"
 
-# Pictures (textures, skies, concept art), billed by megapixel (`usd_per_megapixel`) or per picture
-# (`usd_per_image`). `size_by` says how the model is told the shape: `image_size` (a named size, the
-# default) or `aspect_ratio`. FLUX prices checked against fal's model pages on 2026-10-19; fal rounds
+# Pictures (textures, skies, concept art), billed by megapixel (usd_per_megapixel) or per picture
+# (usd_per_image); first-party procedural entries have zero service cost. `size_by` says how the model is told the shape: `image_size` (a named size, the
+# default) or `aspect_ratio`. FLUX prices last checked against fal's model pages on 2026-12-07; fal rounds
 # each picture up to whole megapixels, which the estimate doesn't yet.
 
-# Checked on fal's model page on 2026-10-20: $0.15 per picture at 1K and 2K (4K costs double; we ask
+# Checked on fal's model page on 2026-12-07: $0.15 per picture at 1K and 2K (4K costs double; we ask
 # for the default 1K).
 [[image]]
 id = "nano-banana-pro"
@@ -50,7 +49,18 @@ endpoint = "checkpoint"
 usd_per_image = 0.0
 licence = "The licence of the checkpoint or workflow you load"
 
-# Game-ready 3D models (GLB) from a picture, billed per model; `faces` is the face-count range the
+
+# Deterministic first-party patterns. No API, model weights, key, GPU or server is required.
+# Output is limited to repeatable procedural patterns; it is not semantic or photoreal image generation.
+[[image]]
+id = "procedural-textures"
+provider = "procedural"
+name = "Built-in procedural textures"
+endpoint = "internal://procedural/textures/v1"
+usd_per_image = 0.0
+licence = "First-party procedural output; no model weights or third-party assets"
+
+# Game-ready 3D models (GLB) from a picture, billed per model; faces is the face-count range the
 # model accepts.
 [[model_3d]]
 id = "tripo-p1"

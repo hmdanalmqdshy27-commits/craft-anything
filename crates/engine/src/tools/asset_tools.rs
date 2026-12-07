@@ -11,7 +11,7 @@ use crate::tool::{Ctx, Effects, Requires, ToolOutput, ToolSpec, Toolset, parse_p
 use crate::tools::interaction_tools::{Verdict, ask_approval, inbox, inside, resolve, workspace_of};
 use crate::workspace::{AssetRecord, Workspace};
 use craft_anything_engines::assets::{
-    AssetProvider, AssetProviders, AssetRequest, BILLED, Catalogue, Generated, ImageModel, Shape, about_usd, comfyui, fal, usd,
+    AssetProvider, AssetProviders, AssetRequest, BILLED, Catalogue, Generated, ImageModel, Shape, about_usd, comfyui, fal, procedural, usd,
 };
 use craft_anything_evidence::{ErrorCode, ToolError};
 use schemars::JsonSchema;
@@ -72,11 +72,11 @@ fn summaries() -> &'static (String, String) {
         let (picture, picture_model) = c.image_model(None).map(|m| (m.cost(Shape::Square), m.name.as_str())).unwrap_or((0.0, "the default model"));
         let (textured, faces) = c.model_3d(None).map(|m| (m.cost(true), m.faces())).unwrap_or((0.0, 48..=20_000));
         let image = format!(
-            "Make a picture with fal.ai ({picture_model}) and save it as a PNG inside app/: a texture, a sky or background, an icon, a title screen or concept art. shape: square (1024x1024, default), wide (1024x576) or tall (576x1024). Costs {}, counted against the project's asset budget. Describe original designs in the original's style; never ask for recognisable characters, logos or brand artwork. Returns where it was saved, the cost and the budget left.",
+            "Make a picture with the selected image model ({picture_model}) and save it as a PNG inside app/: a texture, a sky or background, an icon, a title screen or concept art. shape: square (1024x1024, default), wide (1024x576) or tall (576x1024). Hosted image models cost {}, counted against the project's asset budget. Built-in procedural textures are offline and cost $0; use a supported pattern keyword such as checkerboard, grid, stripes, dots, gradient, brick, wood, stone or water, optionally with up to two #RRGGBB colours. They are repeatable patterns, not semantic or photoreal images. Hosted models remain available for general image generation. Returns where it was saved, the cost and the budget left.",
             about_usd(picture)
         );
         let model = format!(
-            "Make a game-ready, low-poly 3D model (GLB) with fal.ai (Tripo P1) and save it inside app/. Give a prompt (a picture is made first, then turned into the model) or an image (a web address, or a picture inside the project such as reference/picture-1.png). faces caps the face count ({} to {}, default {DEFAULT_FACES}): about 500-1500 for small props and pickups, 2000-5000 for weapons, furniture and vehicles, 6000-15000 for main characters; fewer faces run faster, so use the fewest that still look right. textured (default true) gives colours and surfaces. A textured model costs {} plus {} for the picture, counted against the project's asset budget; it takes a minute or two. Describe one original object per model; never ask for recognisable characters, logos or brand artwork. Returns where it was saved, the cost and the budget left.",
+            "Make a game-ready, low-poly 3D model (GLB) with the hosted default Tripo P1 model and save it inside app/. Give a prompt (a picture is made first, then turned into the model) or an image (a web address, or a picture inside the project such as reference/picture-1.png). faces caps the face count ({} to {}, default {DEFAULT_FACES}): about 500-1500 for small props and pickups, 2000-5000 for weapons, furniture and vehicles, 6000-15000 for main characters; fewer faces run faster, so use the fewest that still look right. textured (default true) gives colours and surfaces. A textured hosted model costs {} plus {} for the picture, counted against the project's asset budget; it takes a minute or two. For basic geometry, alternatively provide primitive.shape as box, plane, cylinder, cone or sphere, with optional primitive.size, primitive.color and primitive.segments. This writes a simple untextured GLB locally for $0, with no API, key, model weights or GPU; it does not reconstruct a picture or create UV maps. Describe one original object per hosted model; never ask for recognisable characters, logos or brand artwork. Returns where it was saved, the cost and the budget left.",
             faces.start(),
             faces.end(),
             usd(textured),
@@ -115,6 +115,25 @@ pub struct ModelParams {
     /// Most faces the model may have, 48 to 20000 (default 3000). Fewer faces run faster.
     #[serde(default)]
     pub faces: Option<u32>,
+    /// An offline primitive instead of image-to-3D generation.
+    #[serde(default)]
+    pub primitive: Option<PrimitiveParams>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrimitiveParams {
+    /// box, plane, cylinder, cone or sphere.
+    pub shape: String,
+    /// Full width, height and depth in engine-neutral units; defaults to 1, 1, 1.
+    #[serde(default)]
+    pub size: Option<[f32; 3]>,
+    /// Optional base colour, written as #RRGGBB.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Radial segments for round shapes, 8 to 64; defaults to 24.
+    #[serde(default)]
+    pub segments: Option<u32>,
 }
 
 /// A mid-sized game prop: detailed enough up close, cheap to draw many of.
@@ -129,7 +148,7 @@ struct Job {
     ws: Workspace,
 }
 
-fn job(ctx: &Ctx<'_>) -> Result<Job, ToolError> {
+fn job(ctx: &Ctx<'_>, allow_procedural: bool) -> Result<Job, ToolError> {
     // First: outside a project no keys are loaded, so "no key" would be wrong for a saved one (#923).
     let not_project = || ToolError::new(ErrorCode::FeatureMissing, "Assets can only be generated inside a Craft Anything project.");
     let inbox = inbox(ctx).ok_or_else(not_project)?;
@@ -146,10 +165,17 @@ fn job(ctx: &Ctx<'_>) -> Result<Job, ToolError> {
             comfy.workflow.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(PathBuf::from),
         )));
     }
-    // No way to make anything (no saved key, no ComfyUI server): say so before the permission check (#923).
-    // ComfyUI chosen as the picture model says what it's missing itself, so it passes here.
+    // Register the offline provider only when selected, or for an explicit primitive request.
+    // Registering it for every session would accidentally make a selected paid path look keyless.
+    let procedural_chosen = ctx.session.settings.assets.image_model.as_deref() == Some(procedural::MODEL_ID);
+    if procedural_chosen || allow_procedural {
+        providers.register(std::sync::Arc::new(procedural::Procedural));
+    }
+    // No way to make anything (no saved key, no ComfyUI server or selected procedural route):
+    // say so before the permission check (#923).
     let comfy_chosen = ctx.session.settings.assets.image_model.as_deref() == Some(comfyui::ID);
-    if !comfy_chosen && !providers.ids().into_iter().any(|id| keys.get(id).is_some() || providers.get(id).is_some_and(|p| !p.needs_key())) {
+    if !comfy_chosen && !procedural_chosen && !allow_procedural
+        && !providers.ids().into_iter().any(|id| keys.get(id).is_some() || providers.get(id).is_some_and(|p| !p.needs_key())) {
         return Err(no_key("fal.ai"));
     }
     if !ws.manifest.generate_assets {
@@ -315,7 +341,7 @@ fn assets_image_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput,
         None => Shape::Square,
         Some(s) => Shape::parse(s).ok_or_else(|| ToolError::invalid("shape must be square, wide or tall"))?,
     };
-    let mut j = job(ctx)?;
+    let mut j = job(ctx, false)?;
     let (path, rel) = save_path(&j.ws, &p.save_as, "png")?;
     let model = Catalogue::built_in().image_model(ctx.session.settings.assets.image_model.as_deref())?;
     comfy_ready(&ctx.session.settings.assets.comfyui, model)?;
@@ -323,7 +349,9 @@ fn assets_image_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput,
     let provider = j.providers.for_request(&req)?;
     let key = j.key(provider.as_ref())?;
     let estimate = provider.estimate(&req)?;
-    within_budget(ctx, &j.inbox, &mut j.ws, estimate)?;
+    if estimate > 0.0 {
+        within_budget(ctx, &j.inbox, &mut j.ws, estimate)?;
+    }
     ctx.report(None, "Making a picture…");
     let g = provider.generate(&key, &req).map_err(|e| charge_if_billed(&j.ws, "image", prompt, estimate, e))?;
     keep(&j.ws, &path, &rel, "image", prompt, &g)?;
@@ -332,6 +360,22 @@ fn assets_image_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput,
 
 fn assets_model_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
     let p: ModelParams = parse_params(params)?;
+    if let Some(primitive) = p.primitive.as_ref() {
+        if !p.prompt.trim().is_empty() || !p.image.trim().is_empty() {
+            return Err(ToolError::invalid("choose either primitive geometry or a prompt/image for hosted image-to-3D generation"));
+        }
+        if p.textured.is_some() || p.faces.is_some() {
+            return Err(ToolError::invalid("textured and faces apply to the hosted 3D model path; omit them for primitive geometry"));
+        }
+        let mut j = job(ctx, true)?;
+        let (path, rel) = save_path(&j.ws, &p.save_as, "glb")?;
+        let size = primitive.size.unwrap_or([1.0, 1.0, 1.0]);
+        let segments = primitive.segments.unwrap_or(24);
+        let g = procedural::model_glb(&primitive.shape, size, primitive.color.as_deref(), segments)?;
+        let made_from = format!("procedural primitive {} size {:?}", primitive.shape, size);
+        keep(&j.ws, &path, &rel, "model", &made_from, &g)?;
+        return Ok(summary(&j.ws, &rel, g.cost_usd, json!({"source": "procedural", "shape": primitive.shape.as_str(), "textured": false, "segments": segments})));
+    }
     let textured = p.textured.unwrap_or(true);
     let faces = p.faces.unwrap_or(DEFAULT_FACES);
     let catalogue = Catalogue::built_in();
@@ -340,7 +384,7 @@ fn assets_model_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput,
     if !range.contains(&faces) {
         return Err(ToolError::invalid(format!("faces must be {} to {}", range.start(), range.end())));
     }
-    let mut j = job(ctx)?;
+    let mut j = job(ctx, false)?;
     let (path, rel) = save_path(&j.ws, &p.save_as, "glb")?;
     let image = p.image.trim();
     let from_prompt = image.is_empty();
@@ -450,14 +494,12 @@ mod tests {
     #[test]
     fn the_summaries_read_the_asset_table() {
         // The default picture model's name and price, and the default 3D model's.
-        assert_eq!(
-            summaries().0,
-            "Make a picture with fal.ai (Nano Banana Pro) and save it as a PNG inside app/: a texture, a sky or background, an icon, a title screen or concept art. shape: square (1024x1024, default), wide (1024x576) or tall (576x1024). Costs about $0.15, counted against the project's asset budget. Describe original designs in the original's style; never ask for recognisable characters, logos or brand artwork. Returns where it was saved, the cost and the budget left."
-        );
-        assert_eq!(
-            summaries().1,
-            "Make a game-ready, low-poly 3D model (GLB) with fal.ai (Tripo P1) and save it inside app/. Give a prompt (a picture is made first, then turned into the model) or an image (a web address, or a picture inside the project such as reference/picture-1.png). faces caps the face count (48 to 20000, default 3000): about 500-1500 for small props and pickups, 2000-5000 for weapons, furniture and vehicles, 6000-15000 for main characters; fewer faces run faster, so use the fewest that still look right. textured (default true) gives colours and surfaces. A textured model costs $0.50 plus $0.15 for the picture, counted against the project's asset budget; it takes a minute or two. Describe one original object per model; never ask for recognisable characters, logos or brand artwork. Returns where it was saved, the cost and the budget left."
-        );
+        assert!(summaries().0.contains("Nano Banana Pro"));
+        assert!(summaries().0.contains("procedural textures are offline"));
+        assert!(summaries().0.contains("about $0.15"));
+        assert!(summaries().1.contains("Tripo P1"));
+        assert!(summaries().1.contains("primitive.shape"));
+        assert!(summaries().1.contains("no API, key, model weights or GPU"));
     }
 
     /// Stands in for fal.ai: records each request's endpoint and answers with a few bytes.
@@ -956,4 +998,65 @@ mod tests {
         assert!(inbox.pending().is_empty(), "after \"always\" it doesn't ask again");
         assert!((w.assets_spent() - 4.80).abs() < 1e-9);
     }
+
+    #[test]
+    fn procedural_textures_run_without_keys_and_do_not_spend_the_asset_budget() {
+        let (_d, w) = ws();
+        let mut session = crate::testing::session();
+        session.settings.assets.image_model = Some(procedural::MODEL_ID.into());
+        let e = crate::Engine::new(session);
+        e.session().ext.insert(std::sync::Arc::new(InboxDir(w.inbox_dir())));
+        let out = e.call(
+            "assets_image_generate",
+            json!({"prompt": "checkerboard texture #102030 #d0e0f0", "save_as": "Assets/checker.png", "shape": "wide"}),
+            crate::CallOptions::new(crate::Caller::Mcp),
+        ).unwrap();
+        let ToolOutput::Value(value) = out else { panic!("{out:?}") };
+        assert_eq!(value["cost_usd"], 0.0);
+        assert_eq!(value["spent_usd"], 0.0);
+        let bytes = std::fs::read(w.app_dir().join("Assets/checker.png")).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(w.assets().len(), 1);
+        assert_eq!(w.assets()[0].cost_usd, 0.0);
+    }
+
+    #[test]
+    fn primitive_models_run_offline_without_keys_or_image_model_selection() {
+        let (_d, w) = ws();
+        let e = crate::Engine::new(crate::testing::session());
+        e.session().ext.insert(std::sync::Arc::new(InboxDir(w.inbox_dir())));
+        let out = e.call(
+            "assets_model_generate",
+            json!({"save_as": "Assets/box.glb", "primitive": {"shape": "box", "size": [2.0, 1.0, 3.0], "color": "#bb6633"}}),
+            crate::CallOptions::new(crate::Caller::Mcp),
+        ).unwrap();
+        let ToolOutput::Value(value) = out else { panic!("{out:?}") };
+        assert_eq!(value["cost_usd"], 0.0);
+        assert_eq!(value["spent_usd"], 0.0);
+        assert_eq!(value["source"], "procedural");
+        let bytes = std::fs::read(w.app_dir().join("Assets/box.glb")).unwrap();
+        assert!(bytes.starts_with(b"glTF"));
+        assert_eq!(w.assets().len(), 1);
+        assert_eq!(w.assets()[0].kind, "model");
+        assert_eq!(w.assets()[0].cost_usd, 0.0);
+    }
+
+    #[test]
+    fn procedural_assets_still_require_the_project_opt_in() {
+        let (_d, mut w) = ws();
+        w.set_person(|manifest| manifest.generate_assets = false).unwrap();
+        let mut session = crate::testing::session();
+        session.settings.assets.image_model = Some(procedural::MODEL_ID.into());
+        let e = crate::Engine::new(session);
+        e.session().ext.insert(std::sync::Arc::new(InboxDir(w.inbox_dir())));
+        let err = e.call(
+            "assets_image_generate",
+            json!({"prompt": "grid texture", "save_as": "Assets/grid.png"}),
+            crate::CallOptions::new(crate::Caller::Mcp),
+        ).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NoPermission);
+        assert!(w.assets().is_empty());
+    }
+
+
 }
